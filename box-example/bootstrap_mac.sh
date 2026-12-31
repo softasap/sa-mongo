@@ -1,7 +1,3 @@
 #!/bin/bash
-
-brew install git
-brew install python
-pip install -U pip
-sudo -H pip install ansible
-sudo -H pip install prudentia
+# macOS bootstrap: brew-managed python3 + ansible instead of apt/pip-system.
+brew install python3 ansible

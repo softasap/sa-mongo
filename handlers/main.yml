@@ -1,7 +1,7 @@
 ---
-# handlers file for sa-neo4j
-
-  - name: restart mongodb
-    service: name="{{ mongodb_service_name }}" state=restarted
-    when: docker_test is not defined # Docker systemd is not available
-    become: yes
+# handlers file for sa-mongo
+- name: Restart mongodb
+  ansible.builtin.service:
+    name: "{{ mongodb_service_name }}"
+    state: restarted
+  become: true

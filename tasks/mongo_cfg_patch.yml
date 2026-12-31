@@ -1,27 +1,29 @@
 ---
-  - name: MONGO | Patch settings /etc/mongod.conf
-    lineinfile: dest=/etc/mongod.conf regexp="{{ item.regexp }}" line="{{ item.line }}"
-    with_items: "{{ mongo_conf2_properties }}"
-    when: mongo_version == "2.6"
-    notify: restart mongodb
-    become: yes
+- name: MONGO | Patch settings /etc/mongod.conf
+  ansible.builtin.lineinfile:
+    dest: /etc/mongod.conf
+    regexp: "{{ item.regexp }}"
+    line: "{{ item.line }}"
+    backup: true
+  with_items: "{{ mongo_conf_properties }}"
+  notify: Restart mongodb
+  become: true
 
-  - name: MONGO | Patch settings /etc/mongod.conf
-    lineinfile: dest=/etc/mongod.conf regexp="{{ item.regexp }}" line="{{ item.line }}"
-    with_items: "{{ mongo_conf3_properties }}"
-    when: mongo_version in ["3", "3.2", "3.4", "3.6", "4.0", "4.2"]
-    notify: restart mongodb
-    become: yes
-
-  - name: MONGO | Pin version
-    shell: "{{ item }}"
-    become: yes
-    with_items:
-      - "echo \"mongodb-org hold\" | sudo dpkg --set-selections"
-      - echo "\"mongodb-org-server hold\" | sudo dpkg --set-selections"
-      - echo "\"mongodb-org-shell hold\" | sudo dpkg --set-selections"
-      - echo "\"mongodb-org-mongos hold\" | sudo dpkg --set-selections"
-      - echo "\"mongodb-org-tools hold\" | sudo dpkg --set-selections"
-    when: option_pin_version and mongo_version in ["3", "3.2","3.4","3.6", "4.0", "4.2"]
-    tags:
-      - skip_ansible_lint
+# Upgraded legacy "Pin version": dpkg --set-selections shell calls with
+# skip_ansible_lint replaced by the idempotent builtin dpkg_selections.
+# Debian-family only (EL pinning would need dnf versionlock — not wired).
+- name: MONGO | Pin installed mongodb-org packages (dpkg hold)
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  with_items:
+    - mongodb-org
+    - mongodb-org-server
+    - mongodb-org-shell
+    - mongodb-org-mongos
+    - mongodb-org-tools
+    - mongodb-org-database
+    - mongodb-org-database-tools-extra
+    - mongodb-mongosh
+  when: option_pin_version | bool and ansible_os_family == "Debian"
+  become: true

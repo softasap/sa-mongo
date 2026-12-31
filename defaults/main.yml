@@ -1,15 +1,48 @@
 ---
-# defaults file for sa-mongo
-  role_dir: "{{role_path}}"
+# sa-mongo — install MongoDB from the official repo.mongodb.org packages.
+# The installed series is a variable; every major still published with
+# server packages for at least one supported platform is wired (see
+# README for the verified availability grid, probed 2026-12-29).
 
-  option_pin_version: false
-  option_install_yq: true
+role_dir: "{{ role_path }}"
 
-  mongo_version: "4.2" #  "2.6" | "3" | "3.2" | "3.4" | "3.6" | "4.0" | "4.2"
-  mongo_family: "org" # org | enterprise
-  mongo_repo_suffix: "org"
-  mongo_bind_ip: 127.0.0.1
-  mongo_conf2_properties:
-    - {regexp: "^bind_ip =.*", line: "bind_ip = {{mongo_bind_ip}}"}
-  mongo_conf3_properties:
-    - {regexp: "^  bindIp:.*", line: "  bindIp: {{mongo_bind_ip}}"}
+option_install_yq: true
+option_pin_version: false
+
+# yq companion tool (option_install_yq). Current upstream release 2026-12;
+# sha256 matches the official v4.55.1 checksums file.
+yq_version: "4.55.1"
+yq_sha256: "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9"
+
+# Repo series selector: "6.0" | "7.0" | "8.0" | "9.0".
+# 9.0 is the current upstream recommended major (2026-09, latest 9.0.9).
+# 4.4/5.0 dropped: MongoDB purged mongodb-org-server from every current
+# suite/repo tree (verified 2026-12-29 — only shell/tools remain there).
+mongo_version: "9.0"
+mongo_supported_versions: ["6.0", "7.0", "8.0", "9.0"]
+
+# org | enterprise (repo.mongodb.org vs repo.mongodb.com)
+mongo_family: "org"
+mongo_repo_suffix: "org" # forced to com when mongo_family == enterprise
+
+mongo_bind_ip: 127.0.0.1
+mongo_data_path: /var/lib/mongodb
+mongodb_service_name: mongod
+
+# /etc/mongod.conf patches applied after install (modern YAML config format;
+# the legacy 2.6 key=value config branch is gone with the dropped series).
+mongo_conf_properties:
+  - regexp: "^\\s*bindIp:.*"
+    line: "  bindIp: {{ mongo_bind_ip }}"
+
+# Per-series signing keys. MongoDB switched to major-only keys at 9.0
+# (server-9.asc); 6.0-8.0 keep the series-suffixed keys. All probed live
+# 2026-12-29; none expired (server-9.0.asc and the flat server-N.asc for
+# N<9 do NOT exist — 404 — despite what older docs say).
+mongo_gpg_keys:
+  "6.0": "https://pgp.mongodb.com/server-6.0.asc"
+  "7.0": "https://pgp.mongodb.com/server-7.0.asc"
+  "8.0": "https://pgp.mongodb.com/server-8.0.asc"
+  "9.0": "https://pgp.mongodb.com/server-9.asc"
+mongo_gpg_key_url: "{{ mongo_gpg_keys[mongo_version] }}"
+mongo_gpg_keyring: "/usr/share/keyrings/mongodb-server-{{ mongo_version | regex_replace('\\.', '-') }}.gpg"

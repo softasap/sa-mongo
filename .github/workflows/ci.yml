@@ -6,7 +6,6 @@ name: CI
     branches:
       - master
       - develop
-      - github-workflow-mess
       - '!release/*'
   schedule:
     - cron: "10 5 * * 2"
@@ -22,89 +21,57 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out the codebase.
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
           path: 'role_under_test'
 
       - name: Set up Python 3.
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.6'
+          python-version: '3.11'
+
+      - name: Install Poetry.
+        run: pip3 install poetry
+
+      - name: Install system build dependencies.
+        run: sudo apt-get update && sudo apt-get install -y libvirt-dev pkg-config
 
       - name: Install test dependencies.
-        run: pip3 install yamllint ansible-lint ansible==2.9.20
+        run: poetry install
 
-      - name: Install ansible-galaxy dependencies
-        run: pipenv run ansible-galaxy collection install community.docker
 
       - name: Lint code.
         run: |
-          yamllint .
-          ansible-lint
+          poetry run yamllint .
+          poetry run ansible-lint
 
   molecule:
-    name: Molecule
+    name: Molecule (docker)
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        distro:
-#          - name: fedora33
-#          - name: centos7
-          - name: ubuntu1604
-            mongo_version: "3.2"
-          - name: ubuntu1604
-            mongo_version: "3.4"
-          - name: ubuntu1604
-            mongo_version: "3.6"
-          - name: ubuntu1604
-            mongo_version: "4.0"
-          - name: ubuntu1604
-            mongo_version: "4.2"
-          - name: ubuntu1804
-            mongo_version: "3.2"
-          - name: ubuntu1804
-            mongo_version: "3.4"
-          - name: ubuntu1804
-            mongo_version: "3.6"
-          - name: ubuntu1804
-            mongo_version: "4.0"
-          - name: ubuntu1804
-            mongo_version: "4.2"
-#          - name: ubuntu2004
-
     steps:
       - name: Check out the codebase.
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
           path: 'role_under_test'
 
       - name: Set up Python 3.
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v7
         with:
-          python-version: '3.6'
+          python-version: '3.11'
 
-      - name: Install pipenv
-        run: |
-          python -m pip install --upgrade pipenv wheel
-      - id: cache-pipenv
-        uses: actions/cache@v1
-        with:
-          path: ~/.local/share/virtualenvs
-          key: ${{ runner.os }}-pipenv-${{ hashFiles('**/Pipfile.lock') }}
+      - name: Install Poetry.
+        run: pip3 install poetry
 
-      - name: Install dependencies
-        if: steps.cache-pipenv.outputs.cache-hit != 'true'
-        run: |
-          pipenv install --deploy --dev
+      - name: Install system build dependencies.
+        run: sudo apt-get update && sudo apt-get install -y libvirt-dev pkg-config
 
-      - name: Install ansible-galaxy dependencies
-        run: pipenv run ansible-galaxy collection install community.docker
+      - name: Install test dependencies.
+        run: poetry install
 
-      - name: Run simplified molecule tests.
-        run: pipenv run molecule converge -s docker
+
+      - name: Run Molecule tests.
+        run: poetry run molecule test -s docker
         env:
           PY_COLORS: '1'
           ANSIBLE_FORCE_COLOR: '1'
-          MOLECULE_DISTRO: ${{ matrix.distro.name }}
-          MOLECULE_MONGO_VERSION: ${{ matrix.distro.mongo_version }}
           MOLECULE_TEST_ROLE: role_under_test
