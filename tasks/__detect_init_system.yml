@@ -1,17 +1,9 @@
 ---
-  - name: USE | Detect upstart system
-    shell: |
-      if [[ `/sbin/init --version 2> /dev/null` =~ upstart ]]; then echo upstart;
-      elif [[ `systemctl` =~ -\.mount ]]; then echo systemd;
-      elif [[ -f /etc/init.d/cron && ! -h /etc/init.d/cron ]]; then echo sysv-init;
-      else echo {{ ansible_service_mgr | default('UNKNOWN') }};
-      fi
-    become: yes
-    changed_when: False
-    args:
-      executable: /bin/bash
-    register: upstart_detect_raw
-
-  - name: USE | Detect upstart system and set fact
-    set_fact:
-      upstart_system: "{{ upstart_detect_raw.stdout }}"
+# Upgraded legacy init-system detection. The original shell probe
+# (upstart -> systemd -> sysv-init, circa 2014) is obsolete: every platform
+# this role supports (ubuntu/debian/rocky libvirt boxes and the systemd
+# docker containers) reports a reliable ansible_service_mgr. The fact name
+# upstart_system is kept so downstream tasks/playbooks keep working.
+- name: USE | Detect service manager
+  ansible.builtin.set_fact:
+    upstart_system: "{{ ansible_service_mgr | default('systemd') }}"

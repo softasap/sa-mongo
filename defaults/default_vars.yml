@@ -1,5 +1,15 @@
 ---
-  apt_source: {
-                  mongodb: "{{ ansible_distribution_release }}",
-                  arch: "[ arch=amd64 ]"
-              }
+# Per-release repo wiring overrides. Files named <release>_vars.yml
+# (e.g. noble_vars.yml) can override anything below for one release; the
+# default works for every release the official repo publishes.
+#
+# Repo layout quirk (decoded from the live repo + the legacy apt-source
+# template): there is no Release file at dists/<suite>/ — the signed
+# InRelease lives at dists/<suite>/mongodb-org/<major>/InRelease, i.e. the
+# apt SUITE literally contains slashes. Components are plain multiverse
+# (ubuntu) / main (debian). Probed 2026-12-29.
+apt_source:
+  suite: "{{ ansible_distribution_release }}/mongodb-org/{{ mongo_version }}"
+  component: "{{ 'main' if ansible_distribution == 'Debian' else 'multiverse' }}"
+  arch: "amd64,arm64"
+  distro: "{{ 'debian' if ansible_distribution == 'Debian' else 'ubuntu' }}"

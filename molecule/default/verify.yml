@@ -1,0 +1,118 @@
+# Verify sa-mongo: per-host expected-series assert (package + mongod binary),
+# service liveness and the GOLD acceptance — mongosh writes a unique document
+# and reads it back, compared against the control-side payload.
+# verify is a separate play: role defaults are NOT loaded here (sa-redis
+# lesson), hence the defaults on every mongo_* reference.
+- name: Verify sa-mongo installation
+  hosts: all
+  gather_facts: true
+  become: true
+  vars:
+    verify_mongo_series: "{{ mongo_expected_series | default('9.0') }}"
+  tasks:
+    - name: Verify | Display role under test
+      ansible.builtin.debug:
+        var: role_under_test
+
+    - name: Verify | Collect installed package facts
+      ansible.builtin.package_facts:
+        manager: auto
+
+    - name: Verify | Assert mongodb-org-server package present
+      ansible.builtin.assert:
+        that:
+          - "'mongodb-org-server' in ansible_facts.packages"
+        fail_msg: "mongodb-org-server package is not installed"
+        success_msg: "mongodb-org-server package is installed"
+
+    - name: Verify | Assert installed package series matches the expected major
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.packages['mongodb-org-server'][0].version is match('^' ~ verify_mongo_series)
+        fail_msg: "installed mongodb-org-server {{ ansible_facts.packages['mongodb-org-server'][0].version }} does not match expected series {{ verify_mongo_series }}"
+        success_msg: "installed mongodb-org-server {{ ansible_facts.packages['mongodb-org-server'][0].version }} matches expected series {{ verify_mongo_series }}"
+
+    - name: Verify | mongod --version runs
+      ansible.builtin.command: mongod --version
+      changed_when: false
+      register: mongod_version
+
+    - name: Verify | Report observed mongod version
+      ansible.builtin.debug:
+        msg: "observed mongod {{ (mongod_version.stdout | regex_search('db version v([0-9.]+)', '\\1') | first) }} on {{ ansible_distribution }} {{ ansible_distribution_version }} ({{ ansible_os_family }}), expected series {{ verify_mongo_series }}"
+
+    - name: Verify | Assert mongod binary series matches the expected major
+      ansible.builtin.assert:
+        that:
+          - mongod_version.stdout is match('db version v' ~ verify_mongo_series)
+        fail_msg: "mongod reports {{ mongod_version.stdout | regex_search('db version v[0-9.]+') }} but expected series {{ verify_mongo_series }}"
+        success_msg: "mongod binary matches expected series {{ verify_mongo_series }}"
+
+    - name: Verify | mongosh is installed
+      ansible.builtin.command: mongosh --version
+      changed_when: false
+      register: mongosh_version
+
+    - name: Verify | Assert mongosh version is parseable
+      ansible.builtin.assert:
+        that:
+          - mongosh_version.stdout | trim is match('^[0-9]+\.[0-9]+')
+        fail_msg: "mongosh --version output '{{ mongosh_version.stdout | trim }}' is not parseable"
+        success_msg: "mongosh {{ mongosh_version.stdout | trim }} installed"
+
+    - name: Verify | Collect service facts
+      ansible.builtin.service_facts:
+
+    - name: Verify | Assert mongod service is running and enabled
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.services['mongod.service'].state == 'running'
+          - ansible_facts.services['mongod.service'].status == 'enabled'
+        fail_msg: "mongod service is not running/enabled ({{ ansible_facts.services['mongod.service'].state | default('missing') }}/{{ ansible_facts.services['mongod.service'].status | default('missing') }})"
+        success_msg: "mongod service running and enabled"
+
+    # --- GOLD: mongod actually persists and returns a document (write + read-back round-trip) ---
+    - name: Verify | Generate unique gold payload
+      ansible.builtin.set_fact:
+        mongo_gold_payload: "sa-mongo-gold-{{ inventory_hostname }}-{{ ansible_date_time.iso8601 }}-{{ 100000 | random }}"
+
+    - name: Verify | GOLD mongosh write + read-back round-trip
+      ansible.builtin.command:
+        argv:
+          - mongosh
+          - --quiet
+          - --eval
+          - |
+            const c = db.getSiblingDB('sa_gold_verify').gold;
+            const payload = '{{ mongo_gold_payload }}';
+            c.deleteMany({});
+            c.insertOne({ payload: payload, host: '{{ inventory_hostname }}' });
+            const doc = c.findOne({ payload: payload });
+            if (doc === null || doc.payload !== payload) {
+              throw new Error('round-trip mismatch: ' + doc);
+            }
+            print('GOLD_OK ' + doc.payload);
+      changed_when: false
+      register: gold_run
+      # mongod may still be binding 27017 right after converge — retry until
+      # the server accepts connections (connection refused / not ready).
+      retries: 12
+      delay: 5
+      until: gold_run.rc == 0
+
+    - name: Verify | Assert gold round-trip succeeded
+      ansible.builtin.assert:
+        that:
+          - gold_run.rc == 0
+          - "'GOLD_OK' in gold_run.stdout"
+        fail_msg: "mongosh round-trip failed (rc={{ gold_run.rc }}, out={{ gold_run.stdout | default('') | trim }}, err={{ gold_run.stderr | default('') | trim }})"
+        success_msg: "GOLD ok: mongod persisted and returned the unique payload (round-trip equality enforced inside mongosh)"
+
+    - name: Verify | Clean up gold database
+      ansible.builtin.command:
+        argv:
+          - mongosh
+          - --quiet
+          - --eval
+          - "db.getSiblingDB('sa_gold_verify').dropDatabase()"
+      changed_when: false

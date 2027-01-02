@@ -12,3 +12,15 @@ def test_hosts_file(host):
     assert f.exists
     assert f.user == 'root'
     assert f.group == 'root'
+
+
+def test_mongod_binary(host):
+    mongod = host.run('mongod --version')
+    assert mongod.rc == 0
+    assert 'db version v' in mongod.stdout
+
+
+def test_mongosh_binary(host):
+    mongosh = host.run('mongosh --version')
+    assert mongosh.rc == 0
+    assert mongosh.stdout.strip()[0].isdigit()
