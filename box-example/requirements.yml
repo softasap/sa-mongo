@@ -1,0 +1,4 @@
+roles:
+  - name: softasap.sa-mongo
+    src: https://github.com/softasap/sa-mongo.git
+    version: master

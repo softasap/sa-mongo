@@ -1,75 +1,159 @@
 ---
-  - name: Debug | scope of work
-    debug: msg="installing '{{ mongo_family }}' family version '{{ mongo_version }}' passed as {{ mongo_version | type_debug }}"
+# sa-mongo — official mongodb-org packages from repo.mongodb.org.
+# Legacy 7-file per-version zoo (tasks_mongodb_2.6..42.yml) collapsed into
+# one parameterized flow: modern repo wiring only differs by series number,
+# key URL and suite availability, all of which are variables now.
 
-  - name: Mongo | Check mongo_version variable
-    assert:
-      that: mongo_version in [ "2.6", "3", "3.2", "3.4", "3.6", "4.0", "4.2" ]
-    tags:
-       -mongo
+- name: Debug | scope of work
+  ansible.builtin.debug:
+    msg: "installing mongodb-org series {{ mongo_version }} ({{ mongo_family }}) on {{ ansible_distribution }} {{ ansible_distribution_version }}"
+  tags:
+    - mongo
 
-  - name: Mongo | Check mongo_family variable
-    assert:
-      that: mongo_family in [ "org", "enterprise" ]
-    tags:
-       -mongo
+- name: Mongo | Check mongo_version is a supported repo series
+  ansible.builtin.assert:
+    that:
+      - mongo_version in mongo_supported_versions
+    fail_msg: "mongo_version '{{ mongo_version }}' not supported; supported series: {{ mongo_supported_versions | join(', ') }}. Series 4.4/5.0 dropped upstream — mongodb-org-server was purged from every current repo tree (verified 2026-12-29)."
+    success_msg: "mongo_version {{ mongo_version }} supported"
+  tags:
+    - mongo
 
-  - name: Mongo | set repo suffix fact
-    set_fact:
-      mongo_repo_suffix: com
-    when: mongo_family=="enterprise"
+- name: Mongo | Check mongo_family variable
+  ansible.builtin.assert:
+    that:
+      - mongo_family in ["org", "enterprise"]
+    fail_msg: "mongo_family must be 'org' or 'enterprise'"
+    success_msg: "mongo_family {{ mongo_family }} ok"
+  tags:
+    - mongo
 
-  - include_tasks: __detect_init_system.yml
+- name: Mongo | set repo suffix fact
+  ansible.builtin.set_fact:
+    mongo_repo_suffix: com
+  when: mongo_family == "enterprise"
+  tags:
+    - mongo
 
-  - name: Include release related vars
-    include_vars: "{{ item }}"
-    with_first_found:
-     - "{{ role_dir }}/defaults/{{ ansible_distribution_release }}_vars.yml"
-     - "{{ role_dir }}/defaults/default_vars.yml"
+- name: Detect init system
+  ansible.builtin.include_tasks: __detect_init_system.yml
 
-  - name: Debug |
-    debug: msg="About to install {{ mongo_version }}"
+- name: Include release related vars
+  ansible.builtin.include_vars: "{{ item }}"
+  with_first_found:
+    - "{{ role_dir }}/defaults/{{ ansible_distribution_release }}_vars.yml"
+    - "{{ role_dir }}/defaults/default_vars.yml"
 
-  - name: Tools | installing yq
-    get_url:
-      url: https://github.com/mikefarah/yq/releases/download/v4.6.1/yq_linux_amd64
-      dest: /usr/local/bin/yq
-      mode: "u=rwx,g=rx,o=rx"
-      checksum: md5:104a78fbf6706e91240ba2aa1540c02e
-    become: yes
-    when: option_install_yq
+- name: Tools | installing yq {{ yq_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/mikefarah/yq/releases/download/v{{ yq_version }}/yq_linux_amd64"
+    dest: /usr/local/bin/yq
+    mode: "u=rwx,g=rx,o=rx"
+    checksum: "sha256:{{ yq_sha256 }}"
+  become: true
+  when: option_install_yq | bool
 
-  - name: Install optional default ubuntu packages sometimes missing on naked debians
-    apt:
-      name:
-        - gnupg-agent
-        - apt-transport-https
-        - libcurl3
-        - openssl
-      state: present
-    become: yes
-    ignore_errors: true
-    when: ansible_os_family == "Debian"
+# --- Debian/Ubuntu ---------------------------------------------------------
+- name: Debian | install packaging prereqs (deb822 needs python3-debian)
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - gnupg
+      - python3-debian
+    state: present
+  become: true
+  retries: 5
+  delay: 30
+  register: deb_prereqs
+  until: deb_prereqs is not failed
+  when: ansible_os_family == "Debian"
 
-  - include_tasks: tasks_mongodb_2.6.yml
-    when: mongo_version == "2.6"
+- name: Debian | wire official mongodb-org apt repo (deb822, signed-by keyring)
+  ansible.builtin.deb822_repository:
+    name: "mongodb-org-{{ mongo_version }}"
+    types: deb
+    uris: "https://repo.mongodb.{{ mongo_repo_suffix }}/apt/{{ apt_source.distro }}"
+    suites: "{{ apt_source.suite }}"
+    components: "{{ apt_source.component }}"
+    architectures: "{{ apt_source.arch }}"
+    signed_by: "{{ mongo_gpg_key_url }}"
+    enabled: true
+    state: present
+  become: true
+  register: mongo_apt_repo
+  when: ansible_os_family == "Debian"
 
-  - include_tasks: tasks_mongodb_3.yml
-    when: mongo_version == "3"
+- name: Debian | refresh apt cache after repo wiring
+  ansible.builtin.apt:
+    update_cache: true
+  changed_when: false
+  become: true
+  retries: 5
+  delay: 30
+  register: mongo_apt_update
+  until: mongo_apt_update is not failed
+  when: ansible_os_family == "Debian" and mongo_apt_repo is changed
 
-  - include_tasks: tasks_mongodb_32.yml
-    when: mongo_version == "3.2"
+- name: Debian | Install mongodb-org series {{ mongo_version }}
+  ansible.builtin.apt:
+    name: mongodb-org
+    state: present
+    force: true
+  become: true
+  retries: 5
+  delay: 30
+  register: mongo_install_deb
+  until: mongo_install_deb is not failed
+  when: ansible_os_family == "Debian"
 
-  - include_tasks: tasks_mongodb_34.yml
-    when: mongo_version == "3.4"
+# --- EL (Rocky/Alma/RHEL) ---------------------------------------------------
+- name: EL | import MongoDB signing key
+  ansible.builtin.rpm_key:
+    key: "{{ mongo_gpg_key_url }}"
+    state: present
+  become: true
+  when: ansible_os_family == "RedHat"
 
-  - include_tasks: tasks_mongodb_36.yml
-    when: mongo_version == "3.6"
+- name: EL | wire official mongodb-org yum repo
+  ansible.builtin.yum_repository:
+    name: "mongodb-org-{{ mongo_version }}"
+    description: "MongoDB {{ mongo_version }} Repository ({{ mongo_family }})"
+    baseurl: "https://repo.mongodb.{{ mongo_repo_suffix }}/yum/redhat/{{ ansible_distribution_major_version }}/mongodb-org/{{ mongo_version }}/$basearch/"
+    gpgcheck: true
+    enabled: true
+    gpgkey: "{{ mongo_gpg_key_url }}"
+    state: present
+  become: true
+  when: ansible_os_family == "RedHat"
 
-  - include_tasks: tasks_mongodb_40.yml
-    when: mongo_version == "4.0"
+- name: EL | Install mongodb-org series {{ mongo_version }}
+  ansible.builtin.package:
+    name: mongodb-org
+    state: present
+  become: true
+  retries: 5
+  delay: 30
+  register: mongo_install_el
+  until: mongo_install_el is not failed
+  when: ansible_os_family == "RedHat"
 
-  - include_tasks: tasks_mongodb_42.yml
-    when: mongo_version == "4.2"
+# --- common ------------------------------------------------------------------
+- name: MongoDB | ensure data directory exists
+  ansible.builtin.file:
+    path: "{{ mongo_data_path }}"
+    state: directory
+    # deb packages create the 'mongodb' user, rpm packages 'mongod'
+    owner: "{{ 'mongod' if ansible_os_family == 'RedHat' else 'mongodb' }}"
+    group: "{{ 'mongod' if ansible_os_family == 'RedHat' else 'mongodb' }}"
+    mode: "u=rwx,g=rx,o="
+  become: true
 
-  - include_tasks: mongo_cfg_patch.yml
+- name: Apply mongod.conf patches and optional pinning
+  ansible.builtin.include_tasks: mongo_cfg_patch.yml
+
+- name: MongoDB | start and enable service
+  ansible.builtin.service:
+    name: "{{ mongodb_service_name }}"
+    state: started
+    enabled: true
+  become: true
